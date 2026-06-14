@@ -577,13 +577,12 @@ document.getElementById('resetBtn').addEventListener('click', function() {
   update(ref(db), u).then(goLive);
 });
 
-// START
-Promise.all(['mon','tue','wed','thu'].map(seed)).then(function() {
-  startListeners();
-  var ld = document.getElementById('loading');
-  if (ld) { ld.style.opacity = '0'; setTimeout(function() { ld.remove(); }, 500); }
-  goLive();
-});
+// START — listeners first, seed in background (non-blocking)
+startListeners();
+var ld = document.getElementById('loading');
+if (ld) { ld.style.opacity = '0'; setTimeout(function() { ld.remove(); }, 500); }
+goLive();
+['mon','tue','wed','thu'].forEach(seed);
 </script>
 </body>
 </html>
