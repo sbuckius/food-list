@@ -39,6 +39,12 @@ body { font-family: 'Nunito', sans-serif; background: #1a1a2e; min-height: 100vh
 .s-meal { font-size:9px; font-weight:700; padding:1px 5px; border-radius:10px; background:rgba(255,255,255,0.07); color:rgba(255,255,255,0.4); white-space:nowrap; }
 .s-qty  { font-size:10px; color:rgba(255,255,255,0.4); font-weight:600; }
 .sh-none { font-size:11px; color:rgba(255,255,255,0.25); font-style:italic; padding:4px 0; }
+.sh-row { display:flex; align-items:flex-start; gap:7px; padding:3px 2px; border-radius:6px; cursor:pointer; }
+.sh-row:hover { background:rgba(255,255,255,0.07); }
+.sh-cb { width:15px; height:15px; accent-color:white; cursor:pointer; margin-top:2px; flex-shrink:0; }
+.sh-text { font-size:12px; color:rgba(255,255,255,0.88); line-height:1.4; flex:1; }
+.sh-text.done { text-decoration:line-through; color:rgba(255,255,255,0.3); }
+.sh-tags { display:flex; gap:4px; flex-wrap:wrap; margin-top:2px; }
 .days-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(300px,1fr)); gap:16px; }
 .day-card { border-radius:20px; padding:16px; border:3px solid transparent; position:relative; }
 .day-card::before { content:''; position:absolute; top:0;left:0;right:0; height:5px; border-radius:20px 20px 0 0; }
@@ -527,15 +533,17 @@ function refreshShop() {
 
 function renderTrip(trip, days) {
   var map = {};
-  STORE_IDS.forEach(function(s) { map[s] = {}; });
+  STORE_IDS.forEach(function(s) { map[s] = []; });
   days.forEach(function(day) {
     MEALS.forEach(function(m) {
-      Object.values(cache[cacheKey(day, m.id)] || {}).forEach(function(item) {
-        if (!item || !item.t || item.c) return;
+      var bag = cache[cacheKey(day, m.id)] || {};
+      Object.keys(bag).forEach(function(fbKey) {
+        var item = bag[fbKey];
+        if (!item || !item.t) return;
         var s = item.s || 'unknown';
-        var a = item.a || 'Other';
-        if (!map[s][a]) map[s][a] = [];
-        map[s][a].push({text:item.t, qty:item.q||'', day:DAY_LABELS[day], meal:m.label});
+        map[s].push({text:item.t, qty:item.q||'', day:DAY_LABELS[day], meal:m.label,
+                     aisle:item.a||'Other', checked:!!item.c,
+                     fbDay:day, fbMeal:m.id, fbKey:fbKey});
       });
     });
   });
@@ -543,22 +551,120 @@ function renderTrip(trip, days) {
     var el  = document.getElementById('sl-' + trip + '-' + sid);
     var cnt = document.getElementById('cnt-' + trip + '-' + sid);
     if (!el) return;
-    var total = Object.values(map[sid]).reduce(function(n,a) { return n + a.length; }, 0);
-    if (cnt) cnt.textContent = total || '—';
-    if (!total) {
+    var all = map[sid];
+    var unchecked = all.filter(function(i){return !i.checked;});
+    if (cnt) cnt.textContent = unchecked.length || '—';
+    if (!all.length) {
       el.innerHTML = '<div class="sh-none">' + (sid === 'unknown' ? 'All assigned ✓' : 'Nothing yet') + '</div>';
       return;
     }
-    var h = '';
+    // group by aisle, show all items with checkbox
+    var byAisle = {};
+    all.forEach(function(i) {
+      if (!byAisle[i.aisle]) byAisle[i.aisle] = [];
+      byAisle[i.aisle].push(i);
+    });
+    // build DOM (not innerHTML) so checkboxes work
+    el.innerHTML = '';
     AISLES.forEach(function(a) {
-      var items = map[sid][a];
+      var items = byAisle[a];
       if (!items || !items.length) return;
-      h += '<div class="aisle-lbl">' + a + '</div>';
+      var aisleDiv = document.createElement('div');
+      aisleDiv.className = 'aisle-lbl';
+      aisleDiv.textContent = a;
+      el.appendChild(aisleDiv);
       items.forEach(function(i) {
-        h += '<div class="sh-item"><span>' + i.text + '</span>' + (i.qty ? '<span class="s-qty">' + i.qty + '</span>' : '') + '<span class="s-meal">' + i.meal + '</span><span class="s-day">' + i.day + '</span></div>';
+        var row = document.createElement('div');
+        row.className = 'sh-row';
+        var shcb = document.createElement('input');
+        shcb.type = 'checkbox';
+        shcb.className = 'sh-cb';
+        shcb.checked = i.checked;
+        var textDiv = document.createElement('div');
+        textDiv.className = 'item-body';
+        var textSpan = document.createElement('span');
+        textSpan.className = 'sh-text' + (i.checked ? ' done' : '');
+        textSpan.textContent = i.text;
+        var tagsDiv = document.createElement('div');
+        tagsDiv.className = 'sh-tags';
+        if (i.qty) {
+          var qSpan = document.createElement('span');
+          qSpan.className = 's-qty';
+          qSpan.textContent = i.qty;
+          tagsDiv.appendChild(qSpan);
+        }
+        var mSpan = document.createElement('span');
+        mSpan.className = 's-meal';
+        mSpan.textContent = i.meal;
+        var dSpan = document.createElement('span');
+        dSpan.className = 's-day';
+        dSpan.textContent = i.day;
+        tagsDiv.appendChild(mSpan);
+        tagsDiv.appendChild(dSpan);
+        textDiv.appendChild(textSpan);
+        textDiv.appendChild(tagsDiv);
+        shcb.addEventListener('change', (function(fbDay, fbMeal, fbKey, ts) {
+          return function() {
+            goSaving();
+            ts.classList.toggle('done', shcb.checked);
+            set(ref(db, ROOT + '/items/' + fbDay + '/' + fbMeal + '/' + fbKey + '/c'), shcb.checked)
+              .then(function() { goLive(); refreshProg(); refreshShop(); });
+            refreshProg();
+          };
+        })(i.fbDay, i.fbMeal, i.fbKey, textSpan));
+        textSpan.addEventListener('click', function() { shcb.click(); });
+        row.appendChild(shcb);
+        row.appendChild(textDiv);
+        el.appendChild(row);
       });
     });
-    el.innerHTML = h;
+    // handle Other aisle items not in AISLES list
+    Object.keys(byAisle).forEach(function(a) {
+      if (AISLES.indexOf(a) !== -1) return;
+      var items = byAisle[a];
+      var aisleDiv = document.createElement('div');
+      aisleDiv.className = 'aisle-lbl';
+      aisleDiv.textContent = a;
+      el.appendChild(aisleDiv);
+      items.forEach(function(i) {
+        var row = document.createElement('div');
+        row.className = 'sh-row';
+        var shcb = document.createElement('input');
+        shcb.type = 'checkbox';
+        shcb.className = 'sh-cb';
+        shcb.checked = i.checked;
+        var textDiv = document.createElement('div');
+        textDiv.className = 'item-body';
+        var textSpan = document.createElement('span');
+        textSpan.className = 'sh-text' + (i.checked ? ' done' : '');
+        textSpan.textContent = i.text;
+        var tagsDiv = document.createElement('div');
+        tagsDiv.className = 'sh-tags';
+        var mSpan = document.createElement('span');
+        mSpan.className = 's-meal';
+        mSpan.textContent = i.meal;
+        var dSpan = document.createElement('span');
+        dSpan.className = 's-day';
+        dSpan.textContent = i.day;
+        tagsDiv.appendChild(mSpan);
+        tagsDiv.appendChild(dSpan);
+        textDiv.appendChild(textSpan);
+        textDiv.appendChild(tagsDiv);
+        shcb.addEventListener('change', (function(fbDay, fbMeal, fbKey, ts) {
+          return function() {
+            goSaving();
+            ts.classList.toggle('done', shcb.checked);
+            set(ref(db, ROOT + '/items/' + fbDay + '/' + fbMeal + '/' + fbKey + '/c'), shcb.checked)
+              .then(function() { goLive(); refreshProg(); refreshShop(); });
+            refreshProg();
+          };
+        })(i.fbDay, i.fbMeal, i.fbKey, textSpan));
+        textSpan.addEventListener('click', function() { shcb.click(); });
+        row.appendChild(shcb);
+        row.appendChild(textDiv);
+        el.appendChild(row);
+      });
+    });
   });
 }
 
